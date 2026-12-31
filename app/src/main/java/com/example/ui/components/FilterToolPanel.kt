@@ -637,6 +637,9 @@ fun FilterToolPanel(
                                     modifier = Modifier.testTag("accent_shadow_distance_slider")
                                 )
                             }
+                            LayerAccentMode.EMBOSS_CONVEX,
+                            LayerAccentMode.EMBOSS_PILLOW,
+                            LayerAccentMode.EMBOSS_SMOOTH,
                             LayerAccentMode.NONE -> Unit
                         }
 
@@ -764,6 +767,21 @@ private fun defaultAccentForMode(mode: LayerAccentMode): LayerAccentStyle {
             shadowColorArgb = 0xFF000000L,
             shadowThickness = 8f,
             shadowDistance = 14f
+        )
+        LayerAccentMode.EMBOSS_CONVEX -> LayerAccentStyle(
+            mode = LayerAccentMode.EMBOSS_CONVEX,
+            embossEnabled = true,
+            embossModel = com.example.data.EmbossModel.CONVEX
+        )
+        LayerAccentMode.EMBOSS_PILLOW -> LayerAccentStyle(
+            mode = LayerAccentMode.EMBOSS_PILLOW,
+            embossEnabled = true,
+            embossModel = com.example.data.EmbossModel.PILLOW
+        )
+        LayerAccentMode.EMBOSS_SMOOTH -> LayerAccentStyle(
+            mode = LayerAccentMode.EMBOSS_SMOOTH,
+            embossEnabled = true,
+            embossModel = com.example.data.EmbossModel.SMOOTH
         )
     }
 }
@@ -960,6 +978,17 @@ private fun AccentPresetCard(
                         )
                     )
                 }
+            }
+            LayerAccentMode.EMBOSS_CONVEX,
+            LayerAccentMode.EMBOSS_PILLOW,
+            LayerAccentMode.EMBOSS_SMOOTH -> {
+                Text(
+                    text = mode.label,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    textAlign = TextAlign.Center
+                )
             }
         }
 

@@ -201,7 +201,8 @@ object LayerEffectsHelper {
         effectScale: Float = 1f,
         maxOutputDim: Int = 2400,
         applyFill: Boolean = true,
-        useTightOpaqueBoundsForBg: Boolean = false
+        useTightOpaqueBoundsForBg: Boolean = false,
+        embossMaxDim: Int = 512
     ): EffectBitmapResult {
         val hasFill = applyFill && fillStyle.hasFill()
         val hasStroke = applyOuterStrokeAndShadow && effectStyle.strokeWidth > 0.05f
@@ -263,6 +264,9 @@ object LayerEffectsHelper {
                         (accent.threeDDepth.coerceAtLeast(0f) + accent.threeDBlur.coerceAtLeast(0f) * 1.45f + 8f) * effectScale
                     LayerAccentMode.SHADOW ->
                         (accent.shadowThickness.coerceIn(0f, 40f) + accent.shadowDistance.coerceIn(0f, 60f) * 1.15f + 8f) * effectScale
+                    LayerAccentMode.EMBOSS_CONVEX,
+                    LayerAccentMode.EMBOSS_PILLOW,
+                    LayerAccentMode.EMBOSS_SMOOTH,
                     LayerAccentMode.NONE -> 0f
                 }
                 accentPad = maxOf(accentPad, p)
@@ -680,13 +684,36 @@ object LayerEffectsHelper {
         }
 
         // 4. Foreground filled content (replaced with contrasting color for Reverse Outline / Reverse Background)
+        val activeEmboss = if (applyOuterStrokeAndShadow) accent.activeEmbossModel() else null
+        val fgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         if (hideForegroundForReverseAccent && hasAccent) {
             val revFillPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
                 colorFilter = PorterDuffColorFilter(contrastingFillForAccent(accent.accentColorArgb.toInt()), PorterDuff.Mode.SRC_IN)
             }
-            canvas.drawBitmap(filledSrc, nomLeft, nomTop, revFillPaint)
+            if (activeEmboss != null && filledSrc.width >= 3 && filledSrc.height >= 3) {
+                val revTmp = Bitmap.createBitmap(filledSrc.width, filledSrc.height, Bitmap.Config.ARGB_8888)
+                Canvas(revTmp).drawBitmap(filledSrc, 0f, 0f, revFillPaint)
+                val embossed = CpuEmbossEngine.renderAndComposite(
+                    source = revTmp,
+                    rawConfig = accent.toEmbossConfig(modelOverride = activeEmboss, scale = effectScale),
+                    maxProcessingDim = embossMaxDim
+                )
+                revTmp.recycle()
+                canvas.drawBitmap(embossed, nomLeft, nomTop, fgPaint)
+                embossed.recycle()
+            } else {
+                canvas.drawBitmap(filledSrc, nomLeft, nomTop, revFillPaint)
+            }
+        } else if (activeEmboss != null && filledSrc.width >= 3 && filledSrc.height >= 3) {
+            val embossed = CpuEmbossEngine.renderAndComposite(
+                source = filledSrc,
+                rawConfig = accent.toEmbossConfig(modelOverride = activeEmboss, scale = effectScale),
+                maxProcessingDim = embossMaxDim
+            )
+            canvas.drawBitmap(embossed, nomLeft, nomTop, fgPaint)
+            embossed.recycle()
         } else {
-            canvas.drawBitmap(filledSrc, nomLeft, nomTop, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            canvas.drawBitmap(filledSrc, nomLeft, nomTop, fgPaint)
         }
 
         alphaMask?.recycle()

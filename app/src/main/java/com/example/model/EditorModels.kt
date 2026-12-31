@@ -302,7 +302,20 @@ enum class LayerAccentMode(val label: String) {
     BACKGROUND("Background"),
     REVERSE_BACKGROUND("Reverse Background"),
     THREE_D("3D"),
-    SHADOW("Shadow")
+    SHADOW("Shadow"),
+    EMBOSS_CONVEX("Convex"),
+    EMBOSS_PILLOW("Pillow"),
+    EMBOSS_SMOOTH("Smooth");
+
+    fun isEmbossMode(): Boolean =
+        this == EMBOSS_CONVEX || this == EMBOSS_PILLOW || this == EMBOSS_SMOOTH
+
+    fun toEmbossModelOrNull(): com.example.data.EmbossModel? = when (this) {
+        EMBOSS_CONVEX -> com.example.data.EmbossModel.CONVEX
+        EMBOSS_PILLOW -> com.example.data.EmbossModel.PILLOW
+        EMBOSS_SMOOTH -> com.example.data.EmbossModel.SMOOTH
+        else -> null
+    }
 }
 
 @Serializable
@@ -337,6 +350,15 @@ data class LayerAccentStyle(
     val bgEnabled: Boolean = true,
     val threeDEnabled: Boolean = true,
     val shadowEnabled: Boolean = true,
+    val embossEnabled: Boolean = false,
+    val embossModel: com.example.data.EmbossModel = com.example.data.EmbossModel.CONVEX,
+    val embossElevation: Float = 24f,
+    val embossInflation: Float = 0.65f,
+    val embossTransitionWidthPx: Float = 24f,
+    val embossEdgeSmoothness: Float = 0.5f,
+    val embossReliefStrength: Float = 0.65f,
+    val embossLightX: Float = -0.5f,
+    val embossLightY: Float = -0.5f,
     val outlineWidth: Float = 4f,
     val accentColorArgb: Long = 0xFF000000L,
     val accentOpacity: Float = 1f,
@@ -373,12 +395,40 @@ data class LayerAccentStyle(
         else -> target
     }
 
+    fun toEmbossConfig(
+        modelOverride: com.example.data.EmbossModel? = null,
+        scale: Float = 1f
+    ): com.example.data.EmbossConfig = com.example.data.EmbossConfig(
+        model = modelOverride ?: embossModel,
+        elevation = (embossElevation * scale).coerceIn(0f, 256f),
+        inflation = embossInflation.coerceIn(0f, 1f),
+        transitionWidthPx = (embossTransitionWidthPx * scale).coerceAtLeast(1f),
+        edgeSmoothness = embossEdgeSmoothness.coerceIn(0f, 1f),
+        reliefStrength = embossReliefStrength.coerceIn(0f, 1f),
+        lightX = embossLightX,
+        lightY = embossLightY,
+        lightZ = 1f
+    ).validated()
+
+    fun activeEmbossModel(): com.example.data.EmbossModel? {
+        val active = effectiveEnabledEffects()
+        return when {
+            LayerAccentMode.EMBOSS_CONVEX in active -> com.example.data.EmbossModel.CONVEX
+            LayerAccentMode.EMBOSS_PILLOW in active -> com.example.data.EmbossModel.PILLOW
+            LayerAccentMode.EMBOSS_SMOOTH in active -> com.example.data.EmbossModel.SMOOTH
+            else -> null
+        }
+    }
+
     fun isModeToggleEnabled(target: LayerAccentMode): Boolean = when (target) {
         LayerAccentMode.NONE -> false
         LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> outlineEnabled
         LayerAccentMode.BACKGROUND, LayerAccentMode.REVERSE_BACKGROUND -> bgEnabled
         LayerAccentMode.THREE_D -> threeDEnabled
         LayerAccentMode.SHADOW -> shadowEnabled
+        LayerAccentMode.EMBOSS_CONVEX -> embossEnabled && embossModel == com.example.data.EmbossModel.CONVEX
+        LayerAccentMode.EMBOSS_PILLOW -> embossEnabled && embossModel == com.example.data.EmbossModel.PILLOW
+        LayerAccentMode.EMBOSS_SMOOTH -> embossEnabled && embossModel == com.example.data.EmbossModel.SMOOTH
     }
 
     /**
@@ -413,6 +463,18 @@ data class LayerAccentStyle(
         LayerAccentMode.BACKGROUND, LayerAccentMode.REVERSE_BACKGROUND -> copy(bgEnabled = enabled)
         LayerAccentMode.THREE_D -> copy(threeDEnabled = enabled)
         LayerAccentMode.SHADOW -> copy(shadowEnabled = enabled)
+        LayerAccentMode.EMBOSS_CONVEX ->
+            if (enabled) copy(embossEnabled = true, embossModel = com.example.data.EmbossModel.CONVEX)
+            else if (embossModel == com.example.data.EmbossModel.CONVEX) copy(embossEnabled = false)
+            else this
+        LayerAccentMode.EMBOSS_PILLOW ->
+            if (enabled) copy(embossEnabled = true, embossModel = com.example.data.EmbossModel.PILLOW)
+            else if (embossModel == com.example.data.EmbossModel.PILLOW) copy(embossEnabled = false)
+            else this
+        LayerAccentMode.EMBOSS_SMOOTH ->
+            if (enabled) copy(embossEnabled = true, embossModel = com.example.data.EmbossModel.SMOOTH)
+            else if (embossModel == com.example.data.EmbossModel.SMOOTH) copy(embossEnabled = false)
+            else this
     }
 
     fun withEffectEnabled(target: LayerAccentMode, enabled: Boolean): LayerAccentStyle {
@@ -420,6 +482,12 @@ data class LayerAccentStyle(
         if (canon == LayerAccentMode.NONE) return this
         val currentActive = effectiveEnabledEffects().map { canonicalMode(it) }.toMutableSet()
         if (enabled) {
+            // Only one shared Emboss height profile is active at a time
+            if (canon.isEmbossMode()) {
+                currentActive.remove(LayerAccentMode.EMBOSS_CONVEX)
+                currentActive.remove(LayerAccentMode.EMBOSS_PILLOW)
+                currentActive.remove(LayerAccentMode.EMBOSS_SMOOTH)
+            }
             currentActive.add(canon)
         } else {
             currentActive.remove(canon)
@@ -447,6 +515,22 @@ data class LayerAccentStyle(
             configuredEffects
         }
         val isFirstOpen = canon !in seedConfigured
+        if (canon.isEmbossMode()) {
+            val targetModel = canon.toEmbossModelOrNull() ?: com.example.data.EmbossModel.CONVEX
+            val baseActive = effectiveEnabledEffects().map { canonicalMode(it) }.toMutableSet()
+            baseActive.remove(LayerAccentMode.EMBOSS_CONVEX)
+            baseActive.remove(LayerAccentMode.EMBOSS_PILLOW)
+            baseActive.remove(LayerAccentMode.EMBOSS_SMOOTH)
+            baseActive.add(canon)
+            val initialized = if (isFirstOpen) initializeDefaults(this) else this
+            return initialized.copy(
+                mode = canon,
+                embossEnabled = true,
+                embossModel = targetModel,
+                enabledEffects = baseActive,
+                configuredEffects = seedConfigured + canon
+            )
+        }
         return if (isFirstOpen) {
             val baseActive = effectiveEnabledEffects().map { canonicalMode(it) }.toMutableSet()
             baseActive.add(canon)
@@ -508,6 +592,18 @@ data class LayerAccentStyle(
                 shadowColorArgb = source.shadowColorArgb,
                 shadowThickness = source.shadowThickness,
                 shadowDistance = source.shadowDistance
+            )
+            LayerAccentMode.EMBOSS_CONVEX,
+            LayerAccentMode.EMBOSS_PILLOW,
+            LayerAccentMode.EMBOSS_SMOOTH -> copy(
+                embossModel = canon.toEmbossModelOrNull() ?: source.embossModel,
+                embossElevation = source.embossElevation,
+                embossInflation = source.embossInflation,
+                embossTransitionWidthPx = source.embossTransitionWidthPx,
+                embossEdgeSmoothness = source.embossEdgeSmoothness,
+                embossReliefStrength = source.embossReliefStrength,
+                embossLightX = source.embossLightX,
+                embossLightY = source.embossLightY
             )
             else -> this
         }

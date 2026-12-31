@@ -5319,6 +5319,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                                     textLayer.accent.threeDDepth.coerceAtLeast(0f) + textLayer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + textLayer.accent.threeDRimWidth * 2f + 12f
                                 LayerAccentMode.SHADOW ->
                                     textLayer.accent.shadowThickness.coerceIn(0f, 40f) + textLayer.accent.shadowDistance.coerceIn(0f, 60f) * 1.2f + 10f
+                                LayerAccentMode.EMBOSS_CONVEX,
+                                LayerAccentMode.EMBOSS_PILLOW,
+                                LayerAccentMode.EMBOSS_SMOOTH,
                                 LayerAccentMode.NONE -> 0f
                             }
                             maxRawBleed = maxOf(maxRawBleed, rawBleed)
@@ -5567,6 +5570,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                                             textLayer.accent.threeDDepth.coerceAtLeast(0f) + textLayer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + textLayer.accent.threeDRimWidth * 2f + 12f
                                         LayerAccentMode.SHADOW ->
                                             textLayer.accent.shadowThickness.coerceIn(0f, 40f) + textLayer.accent.shadowDistance.coerceIn(0f, 60f) * 1.2f + 10f
+                                        LayerAccentMode.EMBOSS_CONVEX,
+                                        LayerAccentMode.EMBOSS_PILLOW,
+                                        LayerAccentMode.EMBOSS_SMOOTH,
                                         LayerAccentMode.NONE -> 0f
                                     }
                                     maxRawBleed = maxOf(maxRawBleed, rawBleed)

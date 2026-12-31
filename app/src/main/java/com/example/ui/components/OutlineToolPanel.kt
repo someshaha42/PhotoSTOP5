@@ -86,7 +86,18 @@ private val OUTLINE_CARD_GRID_MODES = listOf(
     LayerAccentMode.OUTLINE,
     LayerAccentMode.BACKGROUND,
     LayerAccentMode.THREE_D,
-    LayerAccentMode.SHADOW
+    LayerAccentMode.SHADOW,
+    LayerAccentMode.EMBOSS_CONVEX,
+    LayerAccentMode.EMBOSS_PILLOW,
+    LayerAccentMode.EMBOSS_SMOOTH
+)
+
+private val EMBOSS_LIGHT_PRESETS = listOf(
+    Triple("Top-L", -0.65f, -0.65f),
+    Triple("Top-R", 0.65f, -0.65f),
+    Triple("Top", 0f, -0.8f),
+    Triple("Bot-L", -0.65f, 0.65f),
+    Triple("Bot-R", 0.65f, 0.65f)
 )
 
 private val QUICK_ANGLE_PRESETS = listOf(45f, 90f, 135f, 225f, 315f)
@@ -150,10 +161,13 @@ fun OutlineToolPanel(
         val isSupportedOutlineTabMode = activeUiMode == LayerAccentMode.OUTLINE ||
             activeUiMode == LayerAccentMode.BACKGROUND ||
             activeUiMode == LayerAccentMode.THREE_D ||
-            activeUiMode == LayerAccentMode.SHADOW
+            activeUiMode == LayerAccentMode.SHADOW ||
+            activeUiMode == LayerAccentMode.EMBOSS_CONVEX ||
+            activeUiMode == LayerAccentMode.EMBOSS_PILLOW ||
+            activeUiMode == LayerAccentMode.EMBOSS_SMOOTH
 
         if (activeUiMode == null || !isSupportedOutlineTabMode) {
-            // 2x2 OutlineModeCard Grid: Outline, Background, 3D, Shadow
+            // Outline Mode Card Grid: Outline, Background, 3D, Shadow, Convex, Pillow, Smooth
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -187,6 +201,9 @@ fun OutlineToolPanel(
                 LayerAccentMode.BACKGROUND -> "Background"
                 LayerAccentMode.THREE_D -> "3D"
                 LayerAccentMode.SHADOW -> "Shadow"
+                LayerAccentMode.EMBOSS_CONVEX -> "Convex"
+                LayerAccentMode.EMBOSS_PILLOW -> "Pillow"
+                LayerAccentMode.EMBOSS_SMOOTH -> "Smooth"
                 else -> "Outline"
             }
 
@@ -429,6 +446,25 @@ fun OutlineToolPanel(
                             onLaunchEyedropper = { onLaunchEyedropper(EyedropperTarget.OUTLINE_SHADOW_COLOR) },
                             onSelectColor = { c ->
                                 stageAccent { it.copy(shadowColorArgb = c) }
+                            }
+                        )
+                    }
+
+                    LayerAccentMode.EMBOSS_CONVEX,
+                    LayerAccentMode.EMBOSS_PILLOW,
+                    LayerAccentMode.EMBOSS_SMOOTH -> {
+                        EmbossControlsSection(
+                            mode = activeUiMode,
+                            accent = currentAccent,
+                            onUpdateAccent = { updater ->
+                                stageAccent { prev ->
+                                    val targetModel = activeUiMode.toEmbossModelOrNull()
+                                        ?: com.example.data.EmbossModel.CONVEX
+                                    updater(prev).copy(
+                                        mode = activeUiMode,
+                                        embossModel = targetModel
+                                    )
+                                }
                             }
                         )
                     }
@@ -879,7 +915,176 @@ private fun applyTabDefaults(base: LayerAccentStyle, mode: LayerAccentMode): Lay
             shadowDistance = 14f,
             shadowEnabled = true
         )
+        LayerAccentMode.EMBOSS_CONVEX -> base.copy(
+            embossEnabled = true,
+            embossModel = com.example.data.EmbossModel.CONVEX,
+            embossElevation = 24f,
+            embossInflation = 0.65f,
+            embossTransitionWidthPx = 24f,
+            embossEdgeSmoothness = 0.55f,
+            embossReliefStrength = 0.70f,
+            embossLightX = -0.5f,
+            embossLightY = -0.5f
+        )
+        LayerAccentMode.EMBOSS_PILLOW -> base.copy(
+            embossEnabled = true,
+            embossModel = com.example.data.EmbossModel.PILLOW,
+            embossElevation = 32f,
+            embossInflation = 0.80f,
+            embossTransitionWidthPx = 28f,
+            embossEdgeSmoothness = 0.75f,
+            embossReliefStrength = 0.70f,
+            embossLightX = -0.5f,
+            embossLightY = -0.5f
+        )
+        LayerAccentMode.EMBOSS_SMOOTH -> base.copy(
+            embossEnabled = true,
+            embossModel = com.example.data.EmbossModel.SMOOTH,
+            embossElevation = 20f,
+            embossInflation = 0.60f,
+            embossTransitionWidthPx = 30f,
+            embossEdgeSmoothness = 0.90f,
+            embossReliefStrength = 0.60f,
+            embossLightX = -0.5f,
+            embossLightY = -0.5f
+        )
         else -> base
+    }
+}
+
+@Composable
+private fun EmbossControlsSection(
+    mode: LayerAccentMode,
+    accent: LayerAccentStyle,
+    onUpdateAccent: ((LayerAccentStyle) -> LayerAccentStyle) -> Unit
+) {
+    InfiniteSliderRow(
+        label = "Elevation",
+        value = accent.embossElevation.coerceIn(0f, 256f),
+        onValueChange = { v -> onUpdateAccent { it.copy(embossElevation = v.coerceIn(0f, 256f)) } },
+        onValueChangeFinished = {},
+        minValue = 0f,
+        maxValue = 256f,
+        sliderTag = "outline_emboss_elevation_slider",
+        sensitivityPerFullSwipe = 128f,
+        formatValue = { "${it.roundToInt()}" }
+    )
+
+    InfiniteSliderRow(
+        label = "Inflation",
+        value = accent.embossInflation.coerceIn(0f, 1f),
+        onValueChange = { v -> onUpdateAccent { it.copy(embossInflation = v.coerceIn(0f, 1f)) } },
+        onValueChangeFinished = {},
+        minValue = 0f,
+        maxValue = 1f,
+        sliderTag = "outline_emboss_inflation_slider",
+        sensitivityPerFullSwipe = 1f,
+        formatValue = { "${(it * 100f).roundToInt()}%" }
+    )
+
+    InfiniteSliderRow(
+        label = "Transition Width",
+        value = accent.embossTransitionWidthPx.coerceIn(1f, 96f),
+        onValueChange = { v -> onUpdateAccent { it.copy(embossTransitionWidthPx = v.coerceIn(1f, 96f)) } },
+        onValueChangeFinished = {},
+        minValue = 1f,
+        maxValue = 96f,
+        sliderTag = "outline_emboss_transition_slider",
+        sensitivityPerFullSwipe = 64f,
+        formatValue = { "${it.roundToInt()} px" }
+    )
+
+    InfiniteSliderRow(
+        label = "Edge Smoothness",
+        value = accent.embossEdgeSmoothness.coerceIn(0f, 1f),
+        onValueChange = { v -> onUpdateAccent { it.copy(embossEdgeSmoothness = v.coerceIn(0f, 1f)) } },
+        onValueChangeFinished = {},
+        minValue = 0f,
+        maxValue = 1f,
+        sliderTag = "outline_emboss_smoothness_slider",
+        sensitivityPerFullSwipe = 1f,
+        formatValue = { "${(it * 100f).roundToInt()}%" }
+    )
+
+    InfiniteSliderRow(
+        label = "Relief Strength",
+        value = accent.embossReliefStrength.coerceIn(0f, 1f),
+        onValueChange = { v -> onUpdateAccent { it.copy(embossReliefStrength = v.coerceIn(0f, 1f)) } },
+        onValueChangeFinished = {},
+        minValue = 0f,
+        maxValue = 1f,
+        sliderTag = "outline_emboss_strength_slider",
+        sensitivityPerFullSwipe = 1f,
+        formatValue = { "${(it * 100f).roundToInt()}%" }
+    )
+
+    Text(
+        text = "Light Direction",
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        EMBOSS_LIGHT_PRESETS.forEach { (label, lx, ly) ->
+            val selected = abs(accent.embossLightX - lx) < 0.08f && abs(accent.embossLightY - ly) < 0.08f
+            ThreeDPillChip(
+                label = label,
+                selected = selected,
+                tag = "outline_emboss_light_preset_${label.lowercase().replace('-', '_')}",
+                onClick = {
+                    onUpdateAccent { it.copy(embossLightX = lx, embossLightY = ly) }
+                }
+            )
+        }
+    }
+
+    InfiniteSliderRow(
+        label = "Light X",
+        value = accent.embossLightX.coerceIn(-1f, 1f),
+        onValueChange = { v -> onUpdateAccent { it.copy(embossLightX = v.coerceIn(-1f, 1f)) } },
+        onValueChangeFinished = {},
+        minValue = -1f,
+        maxValue = 1f,
+        sliderTag = "outline_emboss_light_x_slider",
+        sensitivityPerFullSwipe = 2f,
+        formatValue = { String.format(java.util.Locale.US, "%+.2f", it) }
+    )
+
+    InfiniteSliderRow(
+        label = "Light Y",
+        value = accent.embossLightY.coerceIn(-1f, 1f),
+        onValueChange = { v -> onUpdateAccent { it.copy(embossLightY = v.coerceIn(-1f, 1f)) } },
+        onValueChangeFinished = {},
+        minValue = -1f,
+        maxValue = 1f,
+        sliderTag = "outline_emboss_light_y_slider",
+        sensitivityPerFullSwipe = 2f,
+        formatValue = { String.format(java.util.Locale.US, "%+.2f", it) }
+    )
+
+    OutlinedButton(
+        onClick = {
+            onUpdateAccent { prev ->
+                prev.resetEffectTab(mode) { base -> applyTabDefaults(base, mode) }
+            }
+        },
+        colors = studioOutlinedButtonColors(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("outline_emboss_reset_button")
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.RestartAlt,
+            contentDescription = "Reset ${mode.label}",
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text("Reset ${mode.label}")
     }
 }
 
@@ -1215,6 +1420,86 @@ private fun OutlineModeCard(
                                 color = Color.Black.copy(alpha = 0.85f),
                                 offset = Offset.Zero,
                                 blurRadius = 7f
+                            )
+                        )
+                    )
+                }
+            }
+            LayerAccentMode.EMBOSS_CONVEX -> {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "Convex",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFFB8C9FF),
+                        maxLines = 1,
+                        style = TextStyle(
+                            shadow = Shadow(
+                                color = Color.Black.copy(alpha = 0.8f),
+                                offset = Offset(2f, 2f),
+                                blurRadius = 4f
+                            )
+                        )
+                    )
+                    Text(
+                        text = "Convex",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFFEAF0FF),
+                        maxLines = 1,
+                        modifier = Modifier.offset(x = (-0.5).dp, y = (-0.5).dp)
+                    )
+                }
+            }
+            LayerAccentMode.EMBOSS_PILLOW -> {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(Color(0xFFFFFFFF), Color(0xFF8EA8DC), Color(0xFF3A4B76)),
+                                radius = 90f
+                            )
+                        )
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Pillow",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF141C33),
+                        maxLines = 1
+                    )
+                }
+            }
+            LayerAccentMode.EMBOSS_SMOOTH -> {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "Smooth",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFD8E4FF),
+                        maxLines = 1,
+                        style = TextStyle(
+                            shadow = Shadow(
+                                color = Color.White.copy(alpha = 0.45f),
+                                offset = Offset(-1.5f, -1.5f),
+                                blurRadius = 6f
+                            )
+                        )
+                    )
+                    Text(
+                        text = "Smooth",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFF3F6FF),
+                        maxLines = 1,
+                        style = TextStyle(
+                            shadow = Shadow(
+                                color = Color.Black.copy(alpha = 0.65f),
+                                offset = Offset(1.5f, 1.5f),
+                                blurRadius = 6f
                             )
                         )
                     )

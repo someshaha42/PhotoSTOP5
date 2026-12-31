@@ -850,7 +850,8 @@ class KotlinExportEngine(private val context: Context) {
                             effectStyle = layer.effectStyle,
                             applyOuterStrokeAndShadow = true,
                             effectScale = resolutionFactor.coerceIn(0.8f, 8f),
-                            maxOutputDim = MAX_EFFECT_TEX_DIM
+                            maxOutputDim = MAX_EFFECT_TEX_DIM,
+                            embossMaxDim = MAX_EFFECT_TEX_DIM
                         )
                         if (eff.bitmap !== groupBmp) groupBmp.recycle()
                         val prX = origPadRatio * (eff.bitmap.width.toFloat() / prepW.toFloat())
@@ -1036,7 +1037,8 @@ class KotlinExportEngine(private val context: Context) {
                                 effectStyle = layer.effectStyle,
                                 applyOuterStrokeAndShadow = true,
                                 effectScale = (resolutionFactor * prepScale).coerceIn(0.5f, 12f),
-                                maxOutputDim = MAX_EFFECT_TEX_DIM
+                                maxOutputDim = MAX_EFFECT_TEX_DIM,
+                                embossMaxDim = MAX_EFFECT_TEX_DIM
                             )
                             if (eff.bitmap !== prepared) prepared.recycle()
                             val prX = (eff.bitmap.width.toFloat() / prepW.toFloat()).coerceAtLeast(1f)
@@ -1171,6 +1173,9 @@ class KotlinExportEngine(private val context: Context) {
                                                 layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
                                             LayerAccentMode.SHADOW ->
                                                 layer.accent.shadowThickness.coerceIn(0f, 40f) + layer.accent.shadowDistance.coerceIn(0f, 60f) * 1.2f + 10f
+                                            LayerAccentMode.EMBOSS_CONVEX,
+                                            LayerAccentMode.EMBOSS_PILLOW,
+                                            LayerAccentMode.EMBOSS_SMOOTH,
                                             LayerAccentMode.NONE -> 0f
                                         }
                                         maxRawBleed = maxOf(maxRawBleed, rawBleed)

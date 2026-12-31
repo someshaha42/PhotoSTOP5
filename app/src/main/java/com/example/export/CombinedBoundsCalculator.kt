@@ -430,6 +430,9 @@ object CombinedBoundsCalculator {
                     val p = (accent.shadowThickness.coerceIn(0f, 40f) + accent.shadowDistance.coerceIn(0f, 60f) * 1.15f + 8f) * s
                     l = max(l, p); t = max(t, p); r = max(r, p); b = max(b, p)
                 }
+                LayerAccentMode.EMBOSS_CONVEX,
+                LayerAccentMode.EMBOSS_PILLOW,
+                LayerAccentMode.EMBOSS_SMOOTH,
                 LayerAccentMode.NONE -> Unit
             }
         }

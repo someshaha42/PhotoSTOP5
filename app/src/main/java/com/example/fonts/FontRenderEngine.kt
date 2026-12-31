@@ -498,6 +498,9 @@ class FontRenderEngine(private val context: Context) {
                     abs(cos(threeDRad)).toFloat() * threeDDepthPx * 2f + threeDBlurPx * 2f + threeDRimPx + 4f * scaleRatio
                 LayerAccentMode.SHADOW ->
                     (accent.shadowThickness.coerceIn(0f, 40f) + accent.shadowDistance.coerceIn(0f, 60f) * 1.15f + 4f) * scaleRatio * 2f
+                LayerAccentMode.EMBOSS_CONVEX,
+                LayerAccentMode.EMBOSS_PILLOW,
+                LayerAccentMode.EMBOSS_SMOOTH,
                 LayerAccentMode.NONE -> 0f
             }
             val vVal = when (effectMode) {
@@ -509,6 +512,9 @@ class FontRenderEngine(private val context: Context) {
                     abs(sin(threeDRad)).toFloat() * threeDDepthPx * 2f + threeDBlurPx * 2f + threeDRimPx + 4f * scaleRatio
                 LayerAccentMode.SHADOW ->
                     (accent.shadowThickness.coerceIn(0f, 40f) + accent.shadowDistance.coerceIn(0f, 60f) * 1.15f + 4f) * scaleRatio * 2f
+                LayerAccentMode.EMBOSS_CONVEX,
+                LayerAccentMode.EMBOSS_PILLOW,
+                LayerAccentMode.EMBOSS_SMOOTH,
                 LayerAccentMode.NONE -> 0f
             }
             accentH = maxOf(accentH, hVal)
@@ -947,6 +953,59 @@ class FontRenderEngine(private val context: Context) {
                 presetPadPx = presetPad,
                 hasActiveFill = hasActiveFill
             )
+        }
+
+        // 6. Shared CPU-only Raised Emboss shading overlay (strictly clipped to foreground glyph alpha)
+        val activeEmbossModel = accent.activeEmbossModel()
+        if (activeEmbossModel != null && (drawNormalForeground || drawReverseOutlineForeground || drawReverseBgForeground)) {
+            val pad = (PresetStyleRenderer.measureExtraPadPx(layer.preset, scaleRatio) + 6f).coerceAtLeast(6f)
+            val left = (metrics.minInkLeft - pad)
+            val top = (metrics.minInkTop - pad)
+            val bw = ((metrics.maxInkRight + pad) - left).roundToInt().coerceIn(3, 1800)
+            val bh = ((metrics.maxInkBottom + pad) - top).roundToInt().coerceIn(3, 1800)
+            if (bw >= 3 && bh >= 3) {
+                val maskBmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+                val mc = Canvas(maskBmp)
+                mc.translate(-left, -top)
+                if (drawReverseOutlineForeground || drawReverseBgForeground) {
+                    val revFillPaint = TextPaint(textPaint).apply {
+                        style = Paint.Style.FILL
+                        color = contrastingFillColor(accentColorInt)
+                        alpha = layerAlpha
+                        clearShadowLayer()
+                    }
+                    StaticLayout.Builder
+                        .obtain(styledText, 0, styledText.length, revFillPaint, layoutWidth)
+                        .setAlignment(alignment)
+                        .setLineSpacing(0f, safeLineMult)
+                        .setIncludePad(false)
+                        .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                        .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                        .build()
+                        .draw(mc)
+                } else {
+                    staticLayout.draw(mc)
+                }
+                val embossCfg = accent.toEmbossConfig(
+                    modelOverride = activeEmbossModel,
+                    scale = (scaleRatio * 0.65f).coerceAtLeast(0.25f)
+                )
+                val overlay = com.example.data.CpuEmbossEngine.renderOverlayScaled(
+                    source = maskBmp,
+                    rawConfig = embossCfg,
+                    maxProcessingDim = 640
+                )
+                maskBmp.recycle()
+                if (overlay != null) {
+                    canvas.drawBitmap(
+                        overlay,
+                        null,
+                        RectF(left, top, left + bw.toFloat(), top + bh.toFloat()),
+                        Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                    )
+                    overlay.recycle()
+                }
+            }
         }
         canvas.restore()
 

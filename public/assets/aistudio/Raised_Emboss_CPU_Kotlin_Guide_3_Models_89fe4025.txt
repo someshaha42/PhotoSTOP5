@@ -1,0 +1,528 @@
+RAISED EMBOSS EFFECT SYSTEM Android Kotlin / CPU-only implementation
+guide ================================================
+
+উদ্দেশ্য
+
+একটি Android Kotlin Video/Image Editor-এর জন্য একটি Shared CPU Emboss
+Engine তৈরি করতে হবে। তিনটি আলাদা Effect Engine তৈরি করা হবে না। একটি
+Height-Field Engine থাকবে; নির্বাচিত Surface Model অনুযায়ী শুধু Height
+Profile বদলাবে।
+
+এই সিস্টেমের লক্ষ্য: - Selected object-এর Alpha Mask থেকে Surface Height
+Map তৈরি করা। - শুধু Convex, Pillow এবং Smooth — এই তিনটি Height Profile সমর্থন করা। - Elevation, Inflation, Transition Width, Edge
+Smoothness, Relief Strength এবং Light Direction Controller দিয়ে নিয়ন্ত্রণ
+করা। - সব Pixel Processing CPU-তে Kotlin/Android Bitmap API দিয়ে করা। -
+OpenGL, Vulkan, GPU Shader, RenderScript বা GPU-based rendering ব্যবহার
+না করা। - Source Bitmap-কে mutate না করা। - Original object-এর RGB
+source data আলাদা করে অক্ষত রাখা। - Highlight/Shadow একটি আলাদা
+transparent overlay-তে তৈরি করা।
+
+গুরুত্বপূর্ণ Color ব্যাখ্যা: মূল Source Bitmap-এর RGB অপরিবর্তিত রাখা সম্ভব। কিন্তু
+Emboss দৃশ্যমান করতে Highlight ও Shadow composite করলে final displayed RGB
+স্বাভাবিকভাবেই বদলাবে। যদি final RGB একেবারেই অপরিবর্তিত রাখা হয়, তবে
+আলো-ছায়ার মাধ্যমে দৃশ্যমান 3D relief তৈরি করা সম্ভব নয়। তাই এই design-এ
+source RGB non-destructive থাকবে এবং shading আলাদা overlay layer হিসেবে
+থাকবে।
+
+১. Effect Model — প্রকৃতপক্ষে কী বদলায়
+
+একই Engine শুধু তিনটি profile function ব্যবহার করবে:
+
+1)  CONVEX
+    -   Edge-এ height কম, ভিতরের দিকে বাড়ে, গভীর ভিতরে plateau-র দিকে
+        যায়।
+    -   গোল, নরম raised surface-এর জন্য।
+2)  PILLOW
+    -   Edge থেকে ভিতরে দ্রুত height বাড়ে এবং ভেতরে উঁচু rounded surface
+        তৈরি করে।
+    -   Inflated / cushion-like appearance-এর জন্য।
+    -   এটি আলাদা geometry engine নয়; distance-based height profile।
+4)  SMOOTH
+    -   Smoothstep curve দিয়ে edge-to-interior transition মসৃণ করে।
+    -   কম harsh, soft relief-এর জন্য।
+
+শুধু CONVEX, PILLOW এবং SMOOTH model-ই implement করতে হবে। BEVEL এবং HARD model, enum value, profile branch, UI option বা related effect preset যোগ করা যাবে না।
+
+নোট: এগুলো Height Profile, সম্পূর্ণ 3D mesh নয়। Height Map থেকে CPU normal
+estimate করে highlight/shadow overlay তৈরি হয়। Object-এর silhouette বা
+geometry বাইরে থেকে সত্যিকারে বাড়ানো হয় না। এটি 2.5D embossed surface
+appearance।
+
+২. Shared Engine Architecture
+
+Input: - Source Bitmap (ARGB_8888 recommended) - EmbossConfig
+
+Processing: A. Alpha extraction B. Inside distance transform (edge থেকে
+pixel distance) C. Distance normalize D. Selected profile থেকে Height
+Map generate E. Height Map-এর gradient থেকে surface normal estimate F.
+CPU lighting calculation G. Separate highlight/shadow overlay generate
+
+Output: - Height Map (FloatArray) - Shading Overlay (ARGB_8888 Bitmap) -
+Source Bitmap untouched
+
+Production integration: - Preview-তে lower-resolution proxy bitmap
+ব্যবহার করা যেতে পারে; source asset বদলাবে না। - Export-এ original
+resolution-এ process করতে হবে। - Preview/export একই config এবং একই
+profile math ব্যবহার করবে। - Export frame processing sequential /
+bounded-memory হওয়া উচিত। - একই source + একই config-এর ফল cache করা যেতে
+পারে। - Android main/UI thread-এ full-resolution processing চালানো যাবে
+না; background executor-এ চালাতে হবে। - Processing cancelable হওয়া উচিত,
+বিশেষত ভিডিও frame rendering-এর সময়। - Bitmap reuse / pooling সাবধানে
+করতে হবে; UI-তে প্রদর্শিত Bitmap mutate করা যাবে না।
+
+৩. Controller-এর অর্থ
+
+elevation: Relief height-এর overall amplitude। 0 হলে shading প্রায় থাকবে
+না।
+
+inflation: Profile-এর fullness / interior height character। Profile
+অনুযায়ী response আলাদা।
+
+transitionWidth: Edge থেকে ভিতরে কত pixel distance জুড়ে transition হবে। এটি
+pixel-based parameter; UI-তে normalized/scale-aware value দেখাতে হবে।
+
+edgeSmoothness: Height profile transition-এর softness। 0 = sharper
+transition, 100 = softer transition। এটি profile-এর transition curve-কে
+প্রভাবিত করবে।
+
+reliefStrength: Highlight/shadow overlay opacity/intensity। এটি geometry
+height নয়।
+
+lightX / lightY: আলোর দিক। এগুলো normalized vector হিসেবে ব্যবহার করা হবে।
+
+৪. Kotlin Code — CpuEmbossEngine.kt
+
+নিচের কোডটি একটি compact working baseline। এটি Android SDK-এর Bitmap API
+এবং Kotlin standard library ব্যবহার করে। GPU API ব্যবহার করে না.
+
+import android.graphics.Bitmap import kotlin.math.*
+
+enum class EmbossModel { CONVEX, PILLOW, SMOOTH }
+
+data class EmbossConfig( val model: EmbossModel = EmbossModel.CONVEX,
+val elevation: Float = 12f, val inflation: Float = 0.65f, // 0..1 val
+transitionWidthPx: Float = 24f, // pixels val edgeSmoothness: Float = 0.5f,
+// 0..1 val reliefStrength: Float = 0.65f, // 0..1 val lightX: Float =
+-0.5f, val lightY: Float = -0.5f, val lightZ: Float = 1f ) { fun
+validated(): EmbossConfig = copy( elevation = elevation.coerceIn(0f,
+256f), inflation = inflation.coerceIn(0f, 1f), transitionWidthPx =
+transitionWidthPx.coerceAtLeast(1f), edgeSmoothness =
+edgeSmoothness.coerceIn(0f, 1f), reliefStrength =
+reliefStrength.coerceIn(0f, 1f) ) }
+
+data class EmbossResult( val heightMap: FloatArray, val shadingOverlay:
+Bitmap, val width: Int, val height: Int )
+
+object CpuEmbossEngine {
+
+    private const val INF = 1.0e20f
+    private const val SQRT2 = 1.41421356f
+
+    private fun smoothStep(x: Float): Float {
+        val t = x.coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
+
+    private fun profile(
+        tInput: Float,
+        config: EmbossConfig
+    ): Float {
+        val t = tInput.coerceIn(0f, 1f)
+        val softness = config.edgeSmoothness
+
+        // Sharper profile when softness is low; smoother when high.
+        val shaped = if (softness >= 0.999f) {
+            smoothStep(t)
+        } else {
+            val exponent = 1.0f + (1.0f - softness) * 3.0f
+            t.pow(exponent)
+        }
+
+        return when (config.model) {
+            EmbossModel.CONVEX -> {
+                // Smooth rise from boundary toward the interior.
+                sin((shaped * PI.toFloat()) / 2f)
+            }
+
+            EmbossModel.PILLOW -> {
+                // Rounded, fuller interior profile.
+                val fullness = 0.5f + config.inflation * 1.5f
+                1f - (1f - shaped).pow(fullness)
+            }
+
+            EmbossModel.SMOOTH -> {
+                smoothStep(shaped)
+            }
+        }.coerceIn(0f, 1f)
+    }
+
+    /**
+     * Approximate inside distance transform using 8-neighbour chamfer weights.
+     * O(width * height), two passes.
+     * Transparent pixels remain INF; opaque/partially-transparent object pixels
+     * receive distance from the nearest transparent pixel.
+     */
+    private fun insideDistance(
+        alpha: IntArray,
+        width: Int,
+        height: Int
+    ): FloatArray {
+        val size = width * height
+        val dist = FloatArray(size) { INF }
+
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                val i = y * width + x
+                if ((alpha[i] ushr 24) == 0) continue
+
+                val isBoundary =
+                    x == 0 || y == 0 || x == width - 1 || y == height - 1 ||
+                    (alpha[i - 1] ushr 24) == 0 ||
+                    (alpha[i + 1] ushr 24) == 0 ||
+                    (alpha[i - width] ushr 24) == 0 ||
+                    (alpha[i + width] ushr 24) == 0
+
+                if (isBoundary) dist[i] = 0.5f
+            }
+        }
+
+        // Forward pass
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                val i = y * width + x
+                if ((alpha[i] ushr 24) == 0) continue
+
+                var d = dist[i]
+                if (x > 0) d = min(d, dist[i - 1] + 1f)
+                if (y > 0) d = min(d, dist[i - width] + 1f)
+                if (x > 0 && y > 0) d = min(d, dist[i - width - 1] + SQRT2)
+                if (x < width - 1 && y > 0) d = min(d, dist[i - width + 1] + SQRT2)
+                dist[i] = d
+            }
+        }
+
+        // Backward pass
+        for (y in height - 1 downTo 0) {
+            for (x in width - 1 downTo 0) {
+                val i = y * width + x
+                if ((alpha[i] ushr 24) == 0) continue
+
+                var d = dist[i]
+                if (x < width - 1) d = min(d, dist[i + 1] + 1f)
+                if (y < height - 1) d = min(d, dist[i + width] + 1f)
+                if (x < width - 1 && y < height - 1) d = min(d, dist[i + width + 1] + SQRT2)
+                if (x > 0 && y < height - 1) d = min(d, dist[i + width - 1] + SQRT2)
+                dist[i] = d
+            }
+        }
+
+        return dist
+    }
+
+    fun render(
+        source: Bitmap,
+        rawConfig: EmbossConfig
+    ): EmbossResult {
+        require(!source.isRecycled) { "Source bitmap is recycled." }
+
+        val config = rawConfig.validated()
+        val width = source.width
+        val height = source.height
+        require(width >= 3 && height >= 3) {
+            "Emboss processing requires a bitmap at least 3x3."
+        }
+
+        val size = width * height
+        val sourcePixels = IntArray(size)
+        source.getPixels(sourcePixels, 0, width, 0, 0, width, height)
+
+        val distance = insideDistance(sourcePixels, width, height)
+        val heightMap = FloatArray(size)
+
+        val transitionWidth = config.transitionWidthPx
+        val amplitude = config.elevation * (0.25f + 0.75f * config.inflation)
+
+        // Build height field.
+        for (i in 0 until size) {
+            val alpha = sourcePixels[i] ushr 24
+            if (alpha == 0) continue
+
+            val t = (distance[i] / transitionWidth).coerceIn(0f, 1f)
+            heightMap[i] = profile(t, config) * amplitude
+        }
+
+        val overlayPixels = IntArray(size)
+
+        // Normalize the light vector.
+        var lx = config.lightX
+        var ly = config.lightY
+        var lz = config.lightZ
+        val lightLength = sqrt(lx * lx + ly * ly + lz * lz).coerceAtLeast(1e-6f)
+        lx /= lightLength
+        ly /= lightLength
+        lz /= lightLength
+
+        // Height gradient scale controls perceived slope.
+        val gradientScale = 1.0f
+
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                val i = y * width + x
+                val sourceAlpha = sourcePixels[i] ushr 24
+                if (sourceAlpha == 0) continue
+
+                val left = heightMap[y * width + max(0, x - 1)]
+                val right = heightMap[y * width + min(width - 1, x + 1)]
+                val up = heightMap[max(0, y - 1) * width + x]
+                val down = heightMap[min(height - 1, y + 1) * width + x]
+
+                val dx = (right - left) * 0.5f * gradientScale
+                val dy = (down - up) * 0.5f * gradientScale
+
+                var nx = -dx
+                var ny = -dy
+                var nz = 1f
+
+                val normalLength =
+                    sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(1e-6f)
+                nx /= normalLength
+                ny /= normalLength
+                nz /= normalLength
+
+                val dot = (nx * lx + ny * ly + nz * lz).coerceIn(-1f, 1f)
+
+                // Positive dot -> highlight; negative dot -> shadow.
+                val signed = dot
+                val amount = (abs(signed) * config.reliefStrength)
+                    .coerceIn(0f, 1f)
+
+                // Keep shading inside the source object's alpha silhouette.
+                val overlayAlpha = (amount * sourceAlpha)
+                    .roundToInt().coerceIn(0, 255)
+
+                val overlayRgb = if (signed >= 0f) {
+                    0x00FFFFFF // white highlight
+                } else {
+                    0x00000000 // black shadow
+                }
+
+                overlayPixels[i] = (overlayAlpha shl 24) or overlayRgb
+            }
+        }
+
+        val overlay = Bitmap.createBitmap(
+            width,
+            height,
+            Bitmap.Config.ARGB_8888
+        )
+        overlay.setPixels(overlayPixels, 0, width, 0, 0, width, height)
+
+        return EmbossResult(
+            heightMap = heightMap,
+            shadingOverlay = overlay,
+            width = width,
+            height = height
+        )
+    }
+
+}
+
+৫. Kotlin Code — Non-destructive compositing
+
+এই function Source Bitmap mutate করে না। নতুন Bitmap তৈরি করে।
+Highlight/Shadow overlay source object-এর ভিতরে clip করা থাকে। এটি
+standard alpha compositing ব্যবহার করে।
+
+তবে মনে রাখতে হবে: final composite-এর RGB shaded হবে। Source Bitmap-এর
+RGB memory/data অপরিবর্তিত থাকে।
+
+import android.graphics.Bitmap import kotlin.math.roundToInt
+
+fun compositeEmbossOverlay( source: Bitmap, overlay: Bitmap ): Bitmap {
+require(source.width == overlay.width && source.height ==
+overlay.height) { “Source and overlay dimensions must match.” }
+
+    val width = source.width
+    val height = source.height
+    val size = width * height
+
+    val src = IntArray(size)
+    val ov = IntArray(size)
+    val out = IntArray(size)
+
+    source.getPixels(src, 0, width, 0, 0, width, height)
+    overlay.getPixels(ov, 0, width, 0, 0, width, height)
+
+    for (i in 0 until size) {
+        val s = src[i]
+        val o = ov[i]
+
+        val sa = (s ushr 24) and 0xFF
+        val oa = (o ushr 24) and 0xFF
+
+        if (sa == 0 || oa == 0) {
+            out[i] = s
+            continue
+        }
+
+        val a = oa / 255f
+
+        val sr = (s ushr 16) and 0xFF
+        val sg = (s ushr 8) and 0xFF
+        val sb = s and 0xFF
+
+        val or = (o ushr 16) and 0xFF
+        val og = (o ushr 8) and 0xFF
+        val ob = o and 0xFF
+
+        val r = (sr * (1f - a) + or * a).roundToInt().coerceIn(0, 255)
+        val g = (sg * (1f - a) + og * a).roundToInt().coerceIn(0, 255)
+        val b = (sb * (1f - a) + ob * a).roundToInt().coerceIn(0, 255)
+
+        // Preserve the source alpha.
+        out[i] = (sa shl 24) or (r shl 16) or (g shl 8) or b
+    }
+
+    return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
+        setPixels(out, 0, width, 0, 0, width, height)
+    }
+
+}
+
+৬. সম্পূর্ণ Usage Example
+
+নিচের উদাহরণে selectedObjectBitmap হলো আগে থেকে isolate করা object-এর
+transparent background-সহ Bitmap। যদি পুরো ছবিতে effect দিতে হয়, তাহলে
+সেই Bitmap-ই input হবে।
+
+val config = EmbossConfig( model = EmbossModel.PILLOW, elevation = 32f,
+inflation = 0.8f, transitionWidthPx = 28f, edgeSmoothness = 0.75f,
+reliefStrength = 0.65f, lightX = -0.5f, lightY = -0.5f, lightZ = 1f )
+
+val result = CpuEmbossEngine.render( source = selectedObjectBitmap,
+rawConfig = config )
+
+val finalPreviewBitmap = compositeEmbossOverlay( source =
+selectedObjectBitmap, overlay = result.shadingOverlay )
+
+// result.heightMap can be retained for later editing / diagnostics. //
+result.shadingOverlay is a separate layer. // selectedObjectBitmap
+remains unchanged.
+
+৭. UI Controller থেকে Config Update
+
+Compose UI বা ViewModel থেকে Controller-এর মান পরিবর্তন হলে নতুন
+EmbossConfig তৈরি করে preview render করতে হবে। প্রতিটি slider movement-এ
+full-resolution export render করা যাবে না। Preview resolution-এ
+debounce/cancelable background processing ব্যবহার করতে হবে।
+
+Conceptual example:
+
+var elevation by mutableFloatStateOf(32f) var inflation by
+mutableFloatStateOf(0.8f) var transitionWidth by mutableFloatStateOf(28f) var
+smoothness by mutableFloatStateOf(0.75f) var strength by
+mutableFloatStateOf(0.65f) var selectedModel by
+mutableStateOf(EmbossModel.PILLOW)
+
+fun buildEmbossConfig(): EmbossConfig { return EmbossConfig( model =
+selectedModel, elevation = elevation, inflation = inflation,
+transitionWidthPx = transitionWidth, edgeSmoothness = smoothness, reliefStrength =
+strength ) }
+
+৮. Production Requirements / Implementation Notes
+
+এই sample code একটি functional baseline, final production engine নয়।
+Project-এ merge করার আগে নিচের বিষয়গুলো বাস্তবায়ন/যাচাই করতে হবে:
+
+A. Alpha Mask correctness - Input object-এর transparent background থাকতে
+হবে। - Semi-transparent anti-aliased edge সমর্থন করতে হবে। - Source যদি
+opaque full-frame image হয়, তাহলে পুরো image-টাই object হিসেবে বিবেচিত
+হবে। - Object selection mask আলাদা থাকলে সেটি source alpha-এর সঙ্গে
+combine করতে হবে।
+
+B. Distance transform - দেওয়া code 8-neighbour chamfer approximation
+ব্যবহার করে। - নিখুঁত distance দরকার হলে Euclidean Distance Transform
+ব্যবহার করতে হবে। - বড় Bitmap-এ memory usage: source pixels, distance,
+heightMap, overlayPixels — একাধিক full-frame buffer লাগে। 4K-তে memory
+pressure পরীক্ষা করতে হবে। - Distance Field একবার তৈরি করে Controller
+পরিবর্তনের সময় reuse করা যেতে পারে, যদি object mask অপরিবর্তিত থাকে।
+
+C. Profile mathematics - Profile function-এর output 0..1 range-এ রাখতে
+হবে। - Elevation profile amplitude নিয়ন্ত্রণ করবে। - Inflation profile
+shape/fullness-এ প্রভাব ফেলবে। - Transition Width edge transition-এর pixel
+width নিয়ন্ত্রণ করবে। - Edge Smoothness transition curve-কে নিয়ন্ত্রণ
+করবে। - Relief Strength শুধু shading overlay opacity/intensity নিয়ন্ত্রণ
+করবে।
+
+D. Lighting - Light direction normalized vector হতে হবে। - Highlight এবং
+shadow আলাদা color/opacity হিসেবে তৈরি হবে। - User চাইলে
+highlight/shadow tint controller যোগ করা যেতে পারে; default neutral
+white/black। - RGB source layer-এ destructive operation করা যাবে না। -
+Alpha silhouette-এর বাইরে overlay আঁকা যাবে না।
+
+E. Video editor integration - CPU processing UI thread-এ চালানো যাবে
+না। - Preview rendering background dispatcher/executor-এ চালাতে হবে। -
+নতুন slider value এলে পুরনো preview job cancel করতে হবে। - Export-এ
+deterministic processing এবং bounded memory ব্যবহার করতে হবে। - Video
+export-এ প্রতি frame-এর distance transform বারবার না করে static object-এর
+mask cache করা যেতে পারে। - Animated/moving object হলে frame-specific
+mask/height map দরকার হতে পারে। - Full-resolution export এবং preview একই
+mathematical model ব্যবহার করবে। - Source/import pipeline পরিবর্তন করার
+প্রয়োজন নেই; effect processing selected object/frame-এর পরবর্তী stage-এ
+যুক্ত হবে।
+
+F. Performance - Bitmap.getPixels/setPixels CPU-side processing করে। -
+4K frame-এ FloatArray distance ও heightMap অনেক memory নেবে। -
+Row-based/tiled processing, buffer reuse এবং cancellation checkpoints
+বিবেচনা করতে হবে। - Height Map/Distance Map cache key-তে object mask
+version, dimensions এবং transitionWidth রাখতে হবে। - Lighting-only controller
+বদলালে distance transform এবং height map পুনরায় তৈরি করার দরকার নেই। -
+Elevation/inflation/profile বদলালে height map regenerate করতে হবে। -
+Light direction/relief strength বদলালে শুধু shading pass পুনরায় চালানো যেতে
+পারে।
+
+G. Important visual limitation - Height map থেকে normal/lighting overlay
+তৈরি করা 2.5D relief illusion। - এটি actual 3D mesh extrusion নয় এবং
+object-এর outer geometry নিজে থেকে বাড়ায় না। - সত্যিকারের silhouette
+expansion চাইলে আলাদা geometry/alpha dilation operation দরকার; সেটি এই
+design-এর অংশ নয়। - RGB source অপরিবর্তিত থাকে, কিন্তু overlay composite
+করলে displayed result-এর RGB বদলায়। - Pure RGB preservation এবং visible
+highlight/shadow একসঙ্গে সম্ভব নয়।
+
+৯. Recommended Shared Engine Design
+
+একটি Engine রাখবে:
+
+CpuEmbossEngine - extract/use alpha mask - build distance field - build
+height map using selected profile - calculate surface normals - generate
+shading overlay - return height map + overlay
+
+Model enum: - CONVEX - PILLOW - SMOOTH
+
+Controller: - Elevation - Inflation - Transition Width - Edge Smoothness -
+Relief Strength - Light Direction (X/Y)
+
+কোনো Model-এর জন্য আলাদা rendering engine বানানো হবে না। সব Model একই
+pipeline ব্যবহার করবে। শুধু profile calculation আলাদা হবে।
+
+১০. Acceptance / Visual Verification
+
+প্রতিটি model-এ একই object এবং একই light direction দিয়ে তুলনা করতে হবে:
+
+-   Convex: ভিতরের দিকে মসৃণ rounded rise।
+-   Pillow: fuller inflated interior।
+-   Smooth: transition সবচেয়ে নরম।
+-   Elevation 0: relief shading প্রায় অদৃশ্য।
+-   Relief Strength 0: overlay transparent।
+-   Source Bitmap-এর pixel data render-এর আগে ও পরে একই থাকতে হবে।
+-   Transparent background-এ overlay দেখা যাবে না।
+-   Alpha edge-এ halo/artifact থাকা যাবে না।
+-   CPU processing ছাড়া কোনো GPU rendering API ব্যবহার করা যাবে না।
+
+শেষ কথা
+
+এটি একটি shared, non-destructive, CPU-only Height-Field Emboss
+architecture-এর implementation brief এবং Kotlin baseline code।
+Project-এর বিদ্যমান architecture, UI structure এবং naming preserve করে
+effect module হিসেবে integrate করতে হবে। অপ্রাসঙ্গিক screen, import
+pipeline, export architecture বা অন্য feature পরিবর্তন করা যাবে না।
